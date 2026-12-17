@@ -43,6 +43,32 @@ DJANGO_SESSION_REFRESH = {
 
     # Skips session refresh for unauthenticated users
     'SKIP_UNAUTHENTICATED_USERS': True,
+
+    # A callable or dotted import path for a custom skip condition
+    'SKIP_USER_IF': None,
+}
+```
+
+### Custom skip condition
+
+Set `SKIP_USER_IF` to a synchronous callable that takes the request. Return
+`True` to skip the session refresh or `False` to let the middleware check the
+refresh interval. The middleware calls this function only after the built-in
+URL and user checks allow the request to proceed. The default is `None`.
+
+For example, define a condition for a custom user field in `myproject/session_refresh.py`.
+
+```python
+def skip_user_if(request):
+    return getattr(request.user, 'is_service_account', False)
+```
+
+Reference the function in `settings.py` by its dotted import path or pass the
+callable itself as the value of `SKIP_USER_IF`.
+
+```python
+DJANGO_SESSION_REFRESH = {
+    'SKIP_USER_IF': 'myproject.session_refresh.skip_user_if',
 }
 ```
 

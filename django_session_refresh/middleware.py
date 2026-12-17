@@ -1,8 +1,11 @@
+from datetime import timedelta
+
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.module_loading import import_string
 
-from datetime import timedelta
 
 class SessionRefreshMiddleware:
     """
@@ -20,8 +23,12 @@ class SessionRefreshMiddleware:
         'SKIP_SUPERUSER_USERS': True,
         'SKIP_STATIC_AND_MEDIA': True,
         'SKIP_UNAUTHENTICATED_USERS': True,
+        'SKIP_USER_IF': None,
     }
     ```
+
+    SKIP_USER_IF accepts a synchronous callable or its dotted import path.
+    The callable receives the request and returns True to skip session refresh.
 
     After a successful session refresh, the middleware adds the following dictionary attribute to the `request` object:
     - `request.django_session_refresh['refreshed']`
@@ -45,6 +52,22 @@ class SessionRefreshMiddleware:
         self._SKIP_SUPERUSER_USERS = SETTINGS.get('SKIP_SUPERUSER_USERS', self._SKIP_SUPERUSER_USERS)
         self._SKIP_STATIC_AND_MEDIA = SETTINGS.get('SKIP_STATIC_AND_MEDIA', self._SKIP_STATIC_AND_MEDIA)
         self._SKIP_UNAUTHENTICATED_USERS = SETTINGS.get('SKIP_UNAUTHENTICATED_USERS', self._SKIP_UNAUTHENTICATED_USERS)
+
+        skip_user_if = SETTINGS.get('SKIP_USER_IF')
+        if skip_user_if is not None:
+            if isinstance(skip_user_if, str):
+                try:
+                    skip_user_if = import_string(skip_user_if)
+                except ImportError as exc:
+                    raise ImproperlyConfigured(
+                        f"Could not import DJANGO_SESSION_REFRESH['SKIP_USER_IF'] ({skip_user_if!r})."
+                    ) from exc
+            if not callable(skip_user_if):
+                raise ImproperlyConfigured(
+                    "DJANGO_SESSION_REFRESH['SKIP_USER_IF'] must be a callable, "
+                    "a dotted path to a callable, or None."
+                )
+        self._SKIP_USER_IF = skip_user_if
 
         self.get_response = get_response
         self.refresh_delta = timedelta(seconds=self._REFRESH_INTERVAL)
@@ -90,6 +113,8 @@ class SessionRefreshMiddleware:
             return True
         if self._SKIP_STAFF_USERS and getattr(user, 'is_staff', False):
             return True
+        if self._SKIP_USER_IF is not None:
+            return bool(self._SKIP_USER_IF(request))
         return False
 
     def _should_refresh_session(self, request) -> bool:
